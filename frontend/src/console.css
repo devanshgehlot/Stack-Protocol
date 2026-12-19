@@ -42,3 +42,16 @@
 @media(max-width:760px){.sensor-heading{align-items:flex-start;flex-direction:column}.sensor-heading small{text-align:left}.aftermath-caption{align-items:flex-start;flex-direction:column;gap:5px;padding:16px 20px}}
 
 .aftermath-placeholder[hidden],.aftermath-screen>img[hidden]{display:none}
+
+/* Doom Protocol sample selector: visible and clearly interactive. */
+.doom-content .emergency-heading{padding-bottom:12px}
+.doom-clock{margin-top:9px;color:#d4ddd6;font-size:clamp(10px,1vw,13px);line-height:1.55;letter-spacing:.015em}
+.sample-switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 16px}
+.sample-switch button{display:flex;align-items:center;gap:12px;min-height:64px;padding:12px 15px;border:1px solid #52646a;background:#111b21;color:#dce5de;text-align:left;cursor:pointer;transition:background .18s,border-color .18s,transform .18s,box-shadow .18s}
+.sample-switch button:hover{border-color:#8dc8c7;background:#17262b;transform:translateY(-2px)}
+.sample-switch button:focus-visible{outline:2px solid #8dc8c7;outline-offset:3px}
+.sample-switch button.active{border-color:#e39a7e;background:#2a211e;box-shadow:inset 3px 0 #e39a7e}
+.sample-switch button b{flex:none;color:#9ccdd0;font:500 12px var(--font-mono);letter-spacing:.08em}
+.sample-switch button span{font:500 12px/1.35 var(--font-body)}
+.sample-switch button:disabled{cursor:wait;opacity:.75}
+@media(max-width:760px){.sample-switch{grid-template-columns:1fr;gap:7px}.sample-switch button{min-height:52px}}
