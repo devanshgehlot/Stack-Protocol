@@ -18,6 +18,7 @@ CONFIG: dict[str, Any] = {
 }
 _mode = "normal"
 _preserved_archives = 0
+_destroyed_universes: set[str] = set()
 
 UNIVERSE_SEEDS = [
     ("EARTH-616", "Prime Reference Reality"),
@@ -92,10 +93,12 @@ def _collision_probability(a: dict[str, Any], b: dict[str, Any]) -> float:
 
 
 def _compute_incursions() -> list[dict[str, Any]]:
-    anchor = _universes["EARTH-616"]
+    anchor = _universes.get("EARTH-616")
+    if not anchor or "EARTH-616" in _destroyed_universes:
+        return []
     results = []
     for uid, other in _universes.items():
-        if uid == "EARTH-616":
+        if uid == "EARTH-616" or uid in _destroyed_universes:
             continue
         probability = _collision_probability(anchor, other)
         relative_speed = abs(anchor["drift_velocity"] - other["drift_velocity"])
@@ -115,6 +118,7 @@ def _snapshot_locked() -> dict[str, Any]:
         "stability_field_load": round(CONFIG["stability_field_load"], 2),
         "redline_threshold": CONFIG["redline_threshold"],
         "universes": [dict(u) for u in _universes.values()],
+        "destroyed_universes": sorted(_destroyed_universes),
         "incursions": [dict(i, pair=list(i["pair"])) for i in _incursions],
         "alerts": list(_alerts),
         "recent_logs": list(_logs)[:20],
@@ -140,6 +144,7 @@ def _initialize_locked() -> None:
     _alerts.clear()
     _logs.clear()
     _incursions = []
+    _destroyed_universes.clear()
     _log("STARK PROTOCOL online. All monitored realities stable.")
 
 
@@ -148,8 +153,10 @@ def set_mode(mode: str) -> dict[str, Any]:
     if mode not in {"normal", "demo", "live"}:
         raise ValueError("mode must be normal, demo, or live")
     with STATE_LOCK:
-        _mode = "normal"
-        _initialize_locked()
+        if mode == _mode:
+            return _snapshot_locked()
+        if not _universes:
+            _initialize_locked()
         _mode = mode
         if mode == "live":
             _incursions = [arc for arc in _compute_incursions() if arc["collision_probability"] >= 20]
@@ -177,6 +184,11 @@ def complete_collision(universe_a: str, universe_b: str) -> dict[str, Any]:
         _incursions = [arc for arc in _incursions if set(arc["pair"]) != {universe_a, universe_b}]
         _incursions.append({"pair": [universe_a, universe_b], "collision_probability": 100.0,
                             "tti_seconds": 0.0, "severity": "COLLISION"})
+        for uid in (universe_a, universe_b):
+            _destroyed_universes.add(uid)
+            universe = _universes[uid]
+            universe.update(status="DESTROYED", anchor_vitality=0.0, telemetry_trust=0.0,
+                            anomaly_score=1.0, branch_variance=100.0, footprints=0)
         _log(f"Point of no return. Collision impact modeled between {universe_a} and {universe_b}.",
              "CRITICAL", universe_a)
         return _snapshot_locked()
@@ -191,15 +203,34 @@ def initialize() -> None:
 def tick_once() -> dict[str, Any]:
     global _tick, _last_tick, _incursions
     with STATE_LOCK:
-        if _mode != "live":
-            return _snapshot_locked()
         if not _universes:
             _initialize_locked()
         _tick += 1
         elapsed = max(0.1, time.monotonic() - _last_tick)
         _last_tick = time.monotonic()
-        CONFIG["stability_field_load"] = max(0.0, CONFIG["stability_field_load"] + _rng.uniform(-0.15, 0.25))
+        if _mode == "normal":
+            CONFIG["stability_field_load"] = min(2.0, max(0.0, CONFIG["stability_field_load"] + _rng.uniform(-0.08, 0.08)))
+        elif _mode == "demo":
+            CONFIG["stability_field_load"] = min(100.0, max(0.0, CONFIG["stability_field_load"] + _rng.uniform(-0.35, 0.45)))
+        else:
+            CONFIG["stability_field_load"] = max(0.0, CONFIG["stability_field_load"] + _rng.uniform(-0.15, 0.25))
         for u in _universes.values():
+            if u["id"] in _destroyed_universes:
+                continue
+            if _mode == "normal":
+                phase = _tick * 0.35 + len(u["id"])
+                u["drift_velocity"] = round(0.45 * math.sin(phase), 2)
+                u["branch_variance"] = round(1.2 * math.sin(phase * 0.7), 2)
+                u["anchor_vitality"] = round(99.7 + 0.2 * math.cos(phase * 0.4), 2)
+                u["telemetry_trust"] = round(98.5 + 0.8 * math.sin(phase * 0.5), 2)
+                u["anomaly_score"] = round(0.04 + 0.02 * abs(math.sin(phase)), 3)
+                _refresh_status(u)
+                continue
+            if _mode == "demo":
+                u["drift_velocity"] = round(max(-8.0, min(8.0, u["drift_velocity"] + _rng.uniform(-0.16, 0.16))), 2)
+                u["branch_variance"] = round(max(-100.0, min(100.0, u["branch_variance"] + u["drift_velocity"] * elapsed * 0.06 + _rng.uniform(-0.9, 0.9))), 2)
+                u["anchor_vitality"] = round(max(0.0, min(100.0, u["anchor_vitality"] + _rng.uniform(-0.12, 0.12))), 2)
+                u["telemetry_trust"] = round(max(0.0, min(100.0, u["telemetry_trust"] + _rng.uniform(-0.25, 0.25))), 2)
             u["drift_velocity"] = round(max(-8.0, min(8.0, u["drift_velocity"] + _rng.uniform(-0.22, 0.22))), 2)
             u["branch_variance"] = round(max(-100.0, min(100.0, u["branch_variance"] + u["drift_velocity"] * elapsed * 0.12 + _rng.uniform(-1.0, 1.0))), 2)
             features = np.array([[abs(u["branch_variance"]), abs(u["drift_velocity"]), u["footprints"], 100 - u["anchor_vitality"]]])
@@ -210,8 +241,9 @@ def tick_once() -> dict[str, Any]:
                 _log(f"IsolationForest flagged early Nexus anomaly ({u['anomaly_score']:.2f}).", "WARNING", u["id"])
             if abs(u["branch_variance"]) >= CONFIG["redline_threshold"]:
                 _log(f"Redline breach: {u['id']} at {abs(u['branch_variance']):.1f}% variance.", "CRITICAL", u["id"])
-        _incursions = _compute_incursions()
-        _incursions = [arc for arc in _incursions if arc["collision_probability"] >= 20]
+        if _mode == "live":
+            _incursions = _compute_incursions()
+            _incursions = [arc for arc in _incursions if arc["collision_probability"] >= 20]
         return _snapshot_locked()
 
 
@@ -219,7 +251,7 @@ def apply_event(event_type: str, target_universe: str, counterpart_universe: str
     global _incursions
     with STATE_LOCK:
         u = _universes.get(target_universe)
-        if not u:
+        if not u or target_universe in _destroyed_universes:
             raise KeyError(target_universe)
         if event_type == "nexus_spike":
             direction = _rng.choice([-1, 1])
@@ -243,6 +275,13 @@ def apply_event(event_type: str, target_universe: str, counterpart_universe: str
             message = f"Possible telemetry spoof detected for {target_universe}."
         else:
             raise ValueError(event_type)
+        if event_type in {"dreamwalking", "incursion_surge"}:
+            counterpart = _universes.get(counterpart_universe or "")
+            if counterpart and counterpart["id"] not in _destroyed_universes:
+                counterpart["footprints"] += _rng.randint(1, 3)
+                counterpart["telemetry_trust"] = max(0.0, counterpart["telemetry_trust"] - 2)
+                counterpart["anomaly_score"] = max(counterpart["anomaly_score"], 0.45)
+                _refresh_status(counterpart)
         u["anomaly_score"] = max(u["anomaly_score"], 0.8)
         _refresh_status(u)
         _log(message, "WARNING", target_universe)
@@ -264,7 +303,7 @@ def intervene(protocol: str, target_universe: str, counterpart_universe: str | N
     global _incursions
     with STATE_LOCK:
         u = _universes.get(target_universe)
-        if not u:
+        if not u or target_universe in _destroyed_universes:
             raise KeyError(target_universe)
         if _mode != "demo":
             _incursions = [arc for arc in _compute_incursions() if arc["collision_probability"] >= 20]
@@ -305,8 +344,7 @@ async def simulation_loop() -> None:
     initialize()
     while True:
         await __import__("asyncio").sleep(CONFIG["tick_seconds"])
-        if _mode == "live":
-            tick_once()
+        tick_once()
 
 
 ACTION_REGISTRY = {

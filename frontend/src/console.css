@@ -55,3 +55,4 @@
 .sample-switch button span{font:500 12px/1.35 var(--font-body)}
 .sample-switch button:disabled{cursor:wait;opacity:.75}
 @media(max-width:760px){.sample-switch{grid-template-columns:1fr;gap:7px}.sample-switch button{min-height:52px}}
+.planet-label i{font-size:7px;line-height:1.25;white-space:nowrap}

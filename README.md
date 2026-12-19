@@ -1,6 +1,6 @@
 # STARK PROTOCOL
 
-A single-screen multiverse monitor for a presenter-led threat-response demo. Twelve realities are shown: five operational with simulated sensor readings, anchor integrity, incident logs, and canon context; seven are clearly marked display-only references. Normal monitoring starts stable and creates no incidents on its own.
+A single-screen multiverse monitor for a presenter-led threat-response demo. Twelve realities are shown: five operational with fluctuating simulated sensor readings, anchor integrity, incident logs, and canon context; seven are clearly marked display-only references. Normal monitoring stays within a safe range and creates no incidents on its own.
 
 ## Start the app (PowerShell)
 
@@ -24,9 +24,9 @@ Open the Vite URL it prints, usually http://localhost:5173. Backend API docs are
 
 1. The monitor opens in a stable state. Click any of the five active planets to inspect telemetry; the seven outer display-only worlds show a name, universe number, and stable display status.
 2. Choose **Incursion event** or **Doom Protocol / corrupted telemetry**, then flip **Run crisis**.
-3. The incident takes over the screen. Containable scenarios offer a prototype response. If the selected story has no verified fix, the screen says so, models the collision, plays one full-screen destruction GIF for both lost realities, and returns to the monitor automatically. The two lost worlds remain removed while the surviving realities stay inspectable; starting another crisis restores the demo baseline automatically.
+3. The incident takes over the screen. Containable scenarios offer a prototype response. If the selected story has no verified fix, the screen says so, models the collision, plays one full-screen destruction GIF for both lost realities, and returns to the monitor automatically. The two lost worlds remain removed; their IDs are saved in this browser so reloading or running another event does not restore them.
 4. Doom Protocol offers three repeatable sample feeds: a false alarm, a masked genuine threat, and conflicting evidence that remains uncertain. Compare raw equal-weight readings with the trust-aware assessment, then choose adaptation, containment, or hold. Containment is accepted only for a supported threat; insufficient evidence calls for another independent reading.
-5. Returning after a containable incident resets the simulation. After an unavoidable collision, the two active worlds stay removed while the surviving worlds remain usable. Starting a new crisis restores the demo baseline; no manual reset is needed. The selected universe persists across reloads; reconnecting polls state and never replays a demo command.
+5. Returning from an incident preserves its changed readings and logs. Demo telemetry continues to fluctuate gently across surviving realities without creating incidents automatically. The selected universe and destroyed-world record persist across reloads; reconnecting polls state and never replays a demo command.
 
 ## Story references and simulation limits
 
