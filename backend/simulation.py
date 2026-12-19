@@ -22,9 +22,9 @@ _preserved_archives = 0
 UNIVERSE_SEEDS = [
     ("EARTH-616", "Prime Reference Reality"),
     ("EARTH-838", "Illuminati Earth"),
-    ("EARTH-10005", "Mutant Timeline"),
-    ("EARTH-120703", "Amazing Spider-Man Timeline"),
-    ("EARTH-96283", "Spider-Man Trilogy Timeline"),
+    ("EARTH-10005", "Mutant Universe"),
+    ("EARTH-120703", "Amazing Spider-Man Universe"),
+    ("EARTH-96283", "Spider-Man Trilogy Universe"),
 ]
 
 STATE_LOCK = threading.RLock()
@@ -99,7 +99,7 @@ def _compute_incursions() -> list[dict[str, Any]]:
             continue
         probability = _collision_probability(anchor, other)
         relative_speed = abs(anchor["drift_velocity"] - other["drift_velocity"])
-        # Marvel's 8-hour rule is accelerated to a 90-minute demo horizon.
+        # Prototype countdown horizon, scaled to a short demo window.
         tti = max(0.0, 5400.0 * (1.0 - probability / 100) / max(0.15, relative_speed + (anchor["footprints"] + other["footprints"]) * 0.12))
         severity = "CRITICAL" if probability >= 70 else "SEVERE" if probability >= 50 else "ELEVATED" if probability >= 35 else "LOW"
         results.append({"pair": ["EARTH-616", uid], "collision_probability": probability,
@@ -314,3 +314,148 @@ ACTION_REGISTRY = {
     "incursion_containment": lambda target: intervene("incursion_containment", target),
     "preserve_archive": lambda target: intervene("preserve_archive", target),
 }
+
+
+# Repeatable Doom Protocol exercises. These are deliberately separate from the
+# live universe state: corrupted sensor data must not create real demo incursions.
+DOOM_SAMPLES: dict[str, dict[str, Any]] = {
+    "false_alarm": {
+        "id": "false_alarm",
+        "title": "A stable reality looks unstable",
+        "description": "Two low-quality feeds report a severe branch deviation while a trusted observatory remains nominal.",
+        "universe_id": "EARTH-838",
+        "ground_truth": {"state": "STABLE", "is_genuine_threat": False,
+                         "explanation": "The extreme readings are corrupted; the trusted independent observatory is stable."},
+        "feeds": [
+            {"source": "Quantum Array 04", "reported_variance": 92.0, "anchor_vitality": 98.0, "trust": 0.16, "quality": "CORRUPTED"},
+            {"source": "Chronal Relay B", "reported_variance": 88.0, "anchor_vitality": 97.0, "trust": 0.22, "quality": "NOISY"},
+            {"source": "Sanctum Observatory", "reported_variance": 12.0, "anchor_vitality": 99.0, "trust": 0.96, "quality": "VERIFIED"},
+        ],
+    },
+    "masked_threat": {
+        "id": "masked_threat",
+        "title": "A genuine threat is masked",
+        "description": "Two compromised feeds report safe conditions while an independent high-integrity feed detects a boundary failure.",
+        "universe_id": "EARTH-616",
+        "ground_truth": {"state": "GENUINE_THREAT", "is_genuine_threat": True,
+                         "explanation": "Low-quality telemetry masks a verified high-variance boundary and declining anchor."},
+        "feeds": [
+            {"source": "Legacy Stark Buoy", "reported_variance": 12.0, "anchor_vitality": 97.0, "trust": 0.14, "quality": "SPOOFED"},
+            {"source": "Chronal Relay B", "reported_variance": 18.0, "anchor_vitality": 95.0, "trust": 0.20, "quality": "CORRUPTED"},
+            {"source": "Sanctum Observatory", "reported_variance": 88.0, "anchor_vitality": 62.0, "trust": 0.97, "quality": "VERIFIED"},
+        ],
+    },
+    "insufficient_evidence": {
+        "id": "insufficient_evidence",
+        "title": "Conflicting trusted readings",
+        "description": "Two trusted sources disagree sharply and there is not enough independent evidence to classify the reality safely.",
+        "universe_id": "EARTH-10005",
+        "ground_truth": {"state": "UNKNOWN", "is_genuine_threat": None,
+                         "explanation": "The available evidence is intentionally inconclusive; request another independent sample."},
+        "feeds": [
+            {"source": "Stark Deep-Space Array", "reported_variance": 24.0, "anchor_vitality": 94.0, "trust": 0.93, "quality": "VERIFIED"},
+            {"source": "Sanctum Observatory", "reported_variance": 82.0, "anchor_vitality": 90.0, "trust": 0.91, "quality": "VERIFIED"},
+        ],
+    },
+}
+
+
+def _feed_risk(feed: dict[str, Any]) -> float:
+    return 0.75 * float(feed["reported_variance"]) + 0.25 * (100.0 - float(feed["anchor_vitality"]))
+
+
+def get_doom_samples() -> dict[str, Any]:
+    """Return stable, repeatable corrupted-telemetry exercises for the UI."""
+    with STATE_LOCK:
+        return {"samples": [{**sample, "feeds": [dict(feed) for feed in sample["feeds"]],
+                             "ground_truth": dict(sample["ground_truth"])}
+                            for sample in DOOM_SAMPLES.values()]}
+
+
+def assess_doom_sample(sample_id: str) -> dict[str, Any]:
+    """Compare naive raw-feed averaging with trust-aware, uncertainty-aware scoring."""
+    sample = DOOM_SAMPLES.get(sample_id)
+    if sample is None:
+        raise KeyError(sample_id)
+    feeds = [dict(feed) for feed in sample["feeds"]]
+    readings = [_feed_risk(feed) for feed in feeds]
+    raw_risk = sum(readings) / len(readings)
+    # The deliberately naive comparator uses an aggressive 45% tripwire, which
+    # exposes how averaging in corrupted feeds can create a false alarm.
+    raw_status = "THREAT_ALERT" if raw_risk >= 45 else "NOMINAL" if raw_risk <= 40 else "UNCERTAIN"
+
+    trusted = [(feed, risk) for feed, risk in zip(feeds, readings) if float(feed["trust"]) >= 0.5]
+    spread = max(readings) - min(readings) if len(readings) > 1 else 0.0
+    trusted_spread = (max(risk for _, risk in trusted) - min(risk for _, risk in trusted)) if len(trusted) > 1 else 0.0
+    if len(trusted) >= 2 and trusted_spread >= 35:
+        # No single trusted source wins a direct conflict: preserve the ambiguity.
+        adapted_risk = sum(risk for _, risk in trusted) / len(trusted)
+        adapted_status = "UNCERTAIN"
+        confidence = 0.42
+        uncertainty = "Trusted sources disagree sharply; collect another independent reading before acting."
+        adapted_alert = False
+        recommendation = "hold"
+        adapted_summary = "The adapted monitor detects a trusted-source conflict and withholds a confident threat claim."
+    else:
+        evidence = trusted or list(zip(feeds, readings))
+        total_weight = sum(float(feed["trust"]) for feed, _ in evidence)
+        adapted_risk = sum(risk * float(feed["trust"]) for feed, risk in evidence) / max(0.01, total_weight)
+        trusted_count = len(trusted)
+        confidence = round(min(0.98, 0.62 + 0.12 * max(0, trusted_count - 1) + 0.12 * (trusted[0][0]["trust"] if trusted else 0)), 2)
+        adapted_alert = adapted_risk >= 60
+        adapted_status = "THREAT_ALERT" if adapted_alert else "NOMINAL" if adapted_risk <= 40 else "UNCERTAIN"
+        uncertainty = ("Low-trust feeds conflict with verified telemetry; assessment is weighted toward the verified feed."
+                       if spread >= 35 else "No material source conflict detected.")
+        recommendation = "contain" if adapted_alert else "adapt" if adapted_status == "NOMINAL" else "hold"
+        adapted_summary = ("Verified telemetry reveals a threat hidden by compromised readings."
+                           if adapted_alert else "Trust weighting rejects the corrupted outlier and clears the false alarm."
+                           if adapted_status == "NOMINAL" and raw_status == "THREAT_ALERT"
+                           else "Current evidence does not justify a high-confidence threat alert.")
+
+    return {
+        "sample_id": sample["id"], "title": sample["title"], "description": sample["description"],
+        "universe_id": sample["universe_id"], "ground_truth": dict(sample["ground_truth"]), "feeds": feeds,
+        "baseline": {"risk": round(raw_risk, 1), "confidence": round(max(0.2, 1.0 - spread / 120.0), 2),
+                     "status": raw_status, "alert": raw_status == "THREAT_ALERT",
+                     "summary": "All readings are averaged equally; source reliability is ignored."},
+        "adapted": {"risk": round(adapted_risk, 1), "confidence": confidence, "status": adapted_status,
+                    "alert": adapted_alert, "summary": adapted_summary, "uncertainty": uncertainty},
+        "comparison": {"baseline_outcome": "false_alarm" if raw_status == "THREAT_ALERT" and sample["ground_truth"]["is_genuine_threat"] is False
+                       else "missed_threat" if raw_status != "THREAT_ALERT" and sample["ground_truth"]["is_genuine_threat"] is True
+                       else "uncertain" if sample["ground_truth"]["is_genuine_threat"] is None else "correct",
+                       "adapted_outcome": "uncertain" if adapted_status == "UNCERTAIN"
+                       else "correct" if ((adapted_alert is True) == sample["ground_truth"]["is_genuine_threat"])
+                       else "incorrect"},
+        "recommended_action": recommendation,
+    }
+
+
+def respond_to_doom_sample(sample_id: str, action: str) -> dict[str, Any]:
+    if action not in {"adapt", "contain", "hold"}:
+        raise ValueError("action must be adapt, contain, or hold")
+    assessment = assess_doom_sample(sample_id)
+    before = assessment["adapted"]
+    accepted = False
+    after = {"risk": before["risk"], "status": before["status"], "alert": before["alert"]}
+    if action == "adapt":
+        accepted = True
+        message = "Reliability weighting applied. The monitor now reports the adapted assessment; universe conditions are unchanged."
+        reasoning = "The response changes how telemetry is interpreted, not the underlying reality."
+    elif action == "contain" and assessment["ground_truth"]["is_genuine_threat"] is True and before["alert"]:
+        accepted = True
+        after = {"risk": 8.0, "status": "CONTAINED", "alert": False}
+        message = f"Simulated boundary containment reduced modeled risk in {assessment['universe_id']}."
+        reasoning = "Containment is authorized because trusted evidence supports a genuine threat."
+    elif action == "hold" and before["status"] == "UNCERTAIN":
+        accepted = True
+        message = "Response held pending another independent telemetry sample."
+        reasoning = "The evidence remains insufficient for a safe containment decision."
+    elif action == "contain":
+        message = "Containment withheld: the adapted assessment does not confirm a genuine threat."
+        reasoning = "Avoiding a false intervention is part of the protocol."
+    else:
+        message = "Hold is unnecessary because the adapted assessment is sufficiently decisive."
+        reasoning = "Review the recommended response for this assessment."
+    return {"sample_id": sample_id, "action": action, "accepted": accepted,
+            "universe_id": assessment["universe_id"], "before": {"risk": before["risk"], "status": before["status"], "alert": before["alert"]},
+            "after": after, "message": message, "reasoning": reasoning, "assessment": assessment}

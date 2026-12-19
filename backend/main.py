@@ -49,6 +49,15 @@ class CollisionRequest(BaseModel):
     universe_b: str
 
 
+class DoomAssessmentRequest(BaseModel):
+    sample_id: str
+
+
+class DoomResponseRequest(BaseModel):
+    sample_id: str
+    action: str
+
+
 @app.get("/")
 async def root():
     return {"service": "STARK PROTOCOL", "description": "Stark and Strange multiverse threat monitoring and response", "docs": "/docs"}
@@ -62,6 +71,29 @@ async def health():
 @app.get("/api/state")
 async def api_state():
     return simulation.get_state()
+
+
+@app.get("/api/doom/samples")
+async def api_doom_samples():
+    return simulation.get_doom_samples()
+
+
+@app.post("/api/doom/assess")
+async def api_doom_assess(request: DoomAssessmentRequest):
+    try:
+        return simulation.assess_doom_sample(request.sample_id)
+    except KeyError:
+        raise HTTPException(404, "Unknown Doom Protocol sample_id")
+
+
+@app.post("/api/doom/respond")
+async def api_doom_respond(request: DoomResponseRequest):
+    try:
+        return simulation.respond_to_doom_sample(request.sample_id, request.action)
+    except KeyError:
+        raise HTTPException(404, "Unknown Doom Protocol sample_id")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
 
 
 @app.post("/api/mode")
