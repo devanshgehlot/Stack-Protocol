@@ -13,13 +13,14 @@ from sklearn.ensemble import IsolationForest
 
 CONFIG: dict[str, Any] = {
     "redline_threshold": 75.0,
-    "reset_charges_remaining": 5,
-    "loom_radiation_load": 12.0,
+    "stability_field_load": 12.0,
     "tick_seconds": 1.5,
 }
+_mode = "normal"
+_preserved_archives = 0
 
 UNIVERSE_SEEDS = [
-    ("EARTH-616", "Sacred Anchor"),
+    ("EARTH-616", "Prime Reference Reality"),
     ("EARTH-838", "Illuminati Earth"),
     ("EARTH-10005", "Mutant Timeline"),
     ("EARTH-120703", "Amazing Spider-Man Timeline"),
@@ -108,9 +109,10 @@ def _compute_incursions() -> list[dict[str, Any]]:
 
 def _snapshot_locked() -> dict[str, Any]:
     return {
+        "mode": _mode,
+        "preserved_archives": _preserved_archives,
         "tick": _tick,
-        "loom_radiation_load": round(CONFIG["loom_radiation_load"], 2),
-        "reset_charges_remaining": CONFIG["reset_charges_remaining"],
+        "stability_field_load": round(CONFIG["stability_field_load"], 2),
         "redline_threshold": CONFIG["redline_threshold"],
         "universes": [dict(u) for u in _universes.values()],
         "incursions": [dict(i, pair=list(i["pair"])) for i in _incursions],
@@ -127,10 +129,57 @@ def get_state() -> dict[str, Any]:
 
 
 def _initialize_locked() -> None:
-    global _universes, _incursions
+    global _universes, _incursions, _preserved_archives, _tick
     _universes = {uid: _new_universe(uid, name, i) for i, (uid, name) in enumerate(UNIVERSE_SEEDS)}
-    _incursions = _compute_incursions()
-    _log("STARK PROTOCOL telemetry online. Sacred Anchor: EARTH-616.")
+    for u in _universes.values():
+        u.update(branch_variance=0.0, drift_velocity=0.0, anchor_vitality=100.0,
+                 footprints=0, telemetry_trust=100.0, status="NOMINAL", anomaly_score=0.0)
+    CONFIG["stability_field_load"] = 0.0
+    _preserved_archives = 0
+    _tick = 0
+    _alerts.clear()
+    _logs.clear()
+    _incursions = []
+    _log("STARK PROTOCOL online. All monitored realities stable.")
+
+
+def set_mode(mode: str) -> dict[str, Any]:
+    global _mode, _incursions
+    if mode not in {"normal", "demo", "live"}:
+        raise ValueError("mode must be normal, demo, or live")
+    with STATE_LOCK:
+        _mode = "normal"
+        _initialize_locked()
+        _mode = mode
+        if mode == "live":
+            _incursions = [arc for arc in _compute_incursions() if arc["collision_probability"] >= 20]
+        _log(f"{mode.capitalize()} monitoring enabled.")
+        return _snapshot_locked()
+
+
+def reset_demo() -> dict[str, Any]:
+    global _mode, _tick, _last_tick
+    with STATE_LOCK:
+        _mode = "normal"
+        _tick = 0
+        _last_tick = time.monotonic()
+        _initialize_locked()
+        return _snapshot_locked()
+
+
+def complete_collision(universe_a: str, universe_b: str) -> dict[str, Any]:
+    global _incursions
+    with STATE_LOCK:
+        if _mode != "demo":
+            raise ValueError("Collision finale is only available during Demo mode")
+        if universe_a not in _universes or universe_b not in _universes or universe_a == universe_b:
+            raise KeyError("Unknown universe pair")
+        _incursions = [arc for arc in _incursions if set(arc["pair"]) != {universe_a, universe_b}]
+        _incursions.append({"pair": [universe_a, universe_b], "collision_probability": 100.0,
+                            "tti_seconds": 0.0, "severity": "COLLISION"})
+        _log(f"Point of no return. Collision impact modeled between {universe_a} and {universe_b}.",
+             "CRITICAL", universe_a)
+        return _snapshot_locked()
 
 
 def initialize() -> None:
@@ -142,14 +191,14 @@ def initialize() -> None:
 def tick_once() -> dict[str, Any]:
     global _tick, _last_tick, _incursions
     with STATE_LOCK:
+        if _mode != "live":
+            return _snapshot_locked()
         if not _universes:
             _initialize_locked()
         _tick += 1
         elapsed = max(0.1, time.monotonic() - _last_tick)
         _last_tick = time.monotonic()
-        CONFIG["loom_radiation_load"] = max(0.0, CONFIG["loom_radiation_load"] + _rng.uniform(-0.15, 0.25))
-        if CONFIG["reset_charges_remaining"] < 5 and _tick % 100 == 0:
-            CONFIG["reset_charges_remaining"] += 1
+        CONFIG["stability_field_load"] = max(0.0, CONFIG["stability_field_load"] + _rng.uniform(-0.15, 0.25))
         for u in _universes.values():
             u["drift_velocity"] = round(max(-8.0, min(8.0, u["drift_velocity"] + _rng.uniform(-0.22, 0.22))), 2)
             u["branch_variance"] = round(max(-100.0, min(100.0, u["branch_variance"] + u["drift_velocity"] * elapsed * 0.12 + _rng.uniform(-1.0, 1.0))), 2)
@@ -162,10 +211,11 @@ def tick_once() -> dict[str, Any]:
             if abs(u["branch_variance"]) >= CONFIG["redline_threshold"]:
                 _log(f"Redline breach: {u['id']} at {abs(u['branch_variance']):.1f}% variance.", "CRITICAL", u["id"])
         _incursions = _compute_incursions()
+        _incursions = [arc for arc in _incursions if arc["collision_probability"] >= 20]
         return _snapshot_locked()
 
 
-def apply_event(event_type: str, target_universe: str) -> dict[str, Any]:
+def apply_event(event_type: str, target_universe: str, counterpart_universe: str | None = None) -> dict[str, Any]:
     global _incursions
     with STATE_LOCK:
         u = _universes.get(target_universe)
@@ -183,72 +233,71 @@ def apply_event(event_type: str, target_universe: str) -> dict[str, Any]:
         elif event_type == "incursion_surge":
             u["footprints"] += _rng.randint(5, 9)
             u["branch_variance"] = round(max(-100, min(100, u["branch_variance"] + _rng.choice([-1, 1]) * _rng.uniform(15, 30))), 2)
-            CONFIG["loom_radiation_load"] = min(100.0, CONFIG["loom_radiation_load"] + 8)
+            CONFIG["stability_field_load"] = min(100.0, CONFIG["stability_field_load"] + 8)
             message = f"Incursion surge registered against {target_universe}."
         elif event_type == "anchor_decay":
             u["anchor_vitality"] = max(0.0, u["anchor_vitality"] - _rng.uniform(15, 32))
             message = f"Anchor Being decay detected in {target_universe}."
         elif event_type == "sensor_spoof":
             u["telemetry_trust"] = max(0.0, u["telemetry_trust"] - _rng.uniform(30, 55))
-            message = f"Possible Kang/Doom telemetry spoof detected for {target_universe}."
+            message = f"Possible telemetry spoof detected for {target_universe}."
         else:
             raise ValueError(event_type)
         u["anomaly_score"] = max(u["anomaly_score"], 0.8)
         _refresh_status(u)
         _log(message, "WARNING", target_universe)
         _incursions = _compute_incursions()
+        if _mode == "demo":
+            _incursions = []
+            if event_type in {"dreamwalking", "incursion_surge"}:
+                other = counterpart_universe or ("EARTH-838" if target_universe == "EARTH-616" else "EARTH-616")
+                pair = next((arc for arc in _compute_incursions() if set(arc["pair"]) == {target_universe, other}), None)
+                if pair:
+                    pair["collision_probability"] = 68.0
+                    pair["tti_seconds"] = 90.0
+                    pair["severity"] = "SEVERE"
+                    _incursions = [pair]
         return {"message": message, "state": _snapshot_locked()}
 
 
-def inject_stability_penalty() -> str:
-    global _incursions
-    with STATE_LOCK:
-        _incursions = _compute_incursions()
-        highest = max(_universes.values(), key=lambda u: _collision_probability(_universes["EARTH-616"], u) if u["id"] != "EARTH-616" else -1)
-        highest["branch_variance"] = round(max(-100, min(100, highest["branch_variance"] + _rng.choice([-1, 1]) * 12)), 2)
-        _refresh_status(highest)
-        message = "Boundary sky-fracture scanner injected a 12-point stability penalty."
-        _log(message, "WARNING", highest["id"])
-        _incursions = _compute_incursions()
-        return highest["id"]
-
-
-def intervene(protocol: str, target_universe: str) -> dict[str, Any]:
+def intervene(protocol: str, target_universe: str, counterpart_universe: str | None = None) -> dict[str, Any]:
     global _incursions
     with STATE_LOCK:
         u = _universes.get(target_universe)
         if not u:
             raise KeyError(target_universe)
-        _incursions = _compute_incursions()
-        active_incursion = next((i for i in _incursions if target_universe in i["pair"] and i["collision_probability"] > 50), None)
-        if protocol == "reset_charge":
-            if active_incursion:
-                message = f"Bless your heart, Variant. A Reset Charge cannot prune an active Incursion between {active_incursion['pair'][0]} and {active_incursion['pair'][1]} ({active_incursion['collision_probability']:.1f}% collision risk). Containment is required."
-                _log(message, "WARNING", target_universe)
-                return {"protocol": protocol, "success": False, "message": message, "state": _snapshot_locked()}
-            if CONFIG["reset_charges_remaining"] <= 0:
-                return {"protocol": protocol, "success": False, "message": "No Reset Charges remain.", "state": _snapshot_locked()}
-            CONFIG["reset_charges_remaining"] -= 1
-            u["branch_variance"] = round(u["branch_variance"] * 0.35, 2)
-            message = f"Reset Charge applied to Nexus variance in {target_universe}."
-        elif protocol == "rethread_loom":
+        if _mode != "demo":
+            _incursions = [arc for arc in _compute_incursions() if arc["collision_probability"] >= 20]
+        if protocol == "reinforce_boundary":
             u["anchor_vitality"] = min(100.0, u["anchor_vitality"] + 35)
-            CONFIG["loom_radiation_load"] = max(0.0, CONFIG["loom_radiation_load"] - 20)
-            message = f"Loom rethreaded; Anchor Being vitality restored in {target_universe}."
+            u["branch_variance"] = round(u["branch_variance"] * 0.35, 2)
+            u["drift_velocity"] = round(u["drift_velocity"] * 0.25, 2)
+            CONFIG["stability_field_load"] = max(0.0, CONFIG["stability_field_load"] - 20)
+            message = f"Local stability field reinforced in {target_universe}; anchor vitality restored and boundary drift reduced."
         elif protocol == "incursion_containment":
-            u["footprints"] = 0
-            # Clear only this target and the Sacred Anchor endpoint of its arc.
-            if target_universe != "EARTH-616":
-                _universes["EARTH-616"]["footprints"] = 0
-            message = f"Containment severed Dreamwalking bridges and canceled collision arcs for {target_universe}."
-        elif protocol == "verify_telemetry":
-            u["telemetry_trust"] = min(100.0, u["telemetry_trust"] + 55)
-            message = f"Independent TVA telemetry verification complete for {target_universe}."
+            pair = ([target_universe, counterpart_universe] if counterpart_universe else
+                    next((arc["pair"] for arc in _incursions if target_universe in arc["pair"]), ["EARTH-616", target_universe]))
+            for uid in pair:
+                endpoint = _universes.get(uid)
+                if endpoint:
+                    endpoint["footprints"] = 0
+                    endpoint["branch_variance"] = round(endpoint["branch_variance"] * 0.2, 2)
+                    endpoint["drift_velocity"] = round(endpoint["drift_velocity"] * 0.2, 2)
+            message = f"Containment isolated {pair[0]} and {pair[1]}; simulated bridge activity reduced."
+        elif protocol == "preserve_archive":
+            global _preserved_archives
+            _preserved_archives += 1
+            message = f"One archive capsule protected from the modeled collision in {target_universe}. The affected realities remain on a collision course."
         else:
             raise ValueError(protocol)
         _refresh_status(u)
         _log(message, "INFO", target_universe)
-        _incursions = _compute_incursions()
+        if _mode == "demo":
+            if protocol == "incursion_containment" and len(pair) == 2:
+                _incursions = [{"pair": list(pair), "collision_probability": 8.0,
+                                "tti_seconds": 90.0, "severity": "LOW"}]
+        else:
+            _incursions = [arc for arc in _compute_incursions() if arc["collision_probability"] >= 20]
         return {"protocol": protocol, "success": True, "message": message, "state": _snapshot_locked()}
 
 
@@ -256,12 +305,12 @@ async def simulation_loop() -> None:
     initialize()
     while True:
         await __import__("asyncio").sleep(CONFIG["tick_seconds"])
-        tick_once()
+        if _mode == "live":
+            tick_once()
 
 
 ACTION_REGISTRY = {
-    "reset_charge": lambda target: intervene("reset_charge", target),
-    "rethread_loom": lambda target: intervene("rethread_loom", target),
+    "reinforce_boundary": lambda target: intervene("reinforce_boundary", target),
     "incursion_containment": lambda target: intervene("incursion_containment", target),
-    "verify_telemetry": lambda target: intervene("verify_telemetry", target),
+    "preserve_archive": lambda target: intervene("preserve_archive", target),
 }

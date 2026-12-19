@@ -1,16 +1,13 @@
-"""STARK PROTOCOL: TVA multiverse monitoring API."""
+"""STARK PROTOCOL: Stark and Strange multiverse response API."""
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
-from functools import partial
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-import cv_scanner
-import miss_minutes
 import simulation
 
 
@@ -24,30 +21,37 @@ async def lifespan(app: FastAPI):
         await task
 
 
-app = FastAPI(title="STARK PROTOCOL — TVA Multiverse Monitoring", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="STARK PROTOCOL - Multiverse Threat Response", version="1.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-EVENTS = {"nexus_spike", "dreamwalking", "incursion_surge", "anchor_decay", "sensor_spoof"}
-PROTOCOLS = {"reset_charge", "rethread_loom", "incursion_containment", "verify_telemetry"}
+EVENTS = {"nexus_spike", "dreamwalking", "incursion_surge", "anchor_decay"}
+PROTOCOLS = {"reinforce_boundary", "incursion_containment", "preserve_archive"}
 
 
 class EventRequest(BaseModel):
     event_type: str
     target_universe: str
+    counterpart_universe: str | None = None
 
 
 class InterventionRequest(BaseModel):
     protocol: str
     target_universe: str
+    counterpart_universe: str | None = None
 
 
-class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
+class ModeRequest(BaseModel):
+    mode: str
+
+
+class CollisionRequest(BaseModel):
+    universe_a: str
+    universe_b: str
 
 
 @app.get("/")
 async def root():
-    return {"service": "STARK PROTOCOL", "description": "TVA Boundary Sky-Fracture Detection and Multiverse Monitoring", "docs": "/docs"}
+    return {"service": "STARK PROTOCOL", "description": "Stark and Strange multiverse threat monitoring and response", "docs": "/docs"}
 
 
 @app.get("/health")
@@ -57,50 +61,57 @@ async def health():
 
 @app.get("/api/state")
 async def api_state():
-    state = simulation.get_state()
-    state["miss_minutes"] = miss_minutes.briefing(state)
-    return state
+    return simulation.get_state()
+
+
+@app.post("/api/mode")
+async def api_mode(request: ModeRequest):
+    try:
+        return simulation.set_mode(request.mode)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.post("/api/reset")
+async def api_reset():
+    return simulation.reset_demo()
+
+
+@app.post("/api/demo/collision")
+async def api_demo_collision(request: CollisionRequest):
+    try:
+        return simulation.complete_collision(request.universe_a, request.universe_b)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    except KeyError:
+        raise HTTPException(404, "Unknown universe pair")
 
 
 @app.post("/api/simulate")
 async def api_simulate(request: EventRequest):
+    if simulation.get_state().get("mode") == "normal":
+        raise HTTPException(409, "Switch to Demo or Live mode before running an incident")
     if request.event_type not in EVENTS:
         raise HTTPException(422, f"event_type must be one of {sorted(EVENTS)}")
     try:
-        return simulation.apply_event(request.event_type, request.target_universe)
+        if request.counterpart_universe and request.counterpart_universe not in {u["id"] for u in simulation.get_state()["universes"]}:
+            raise KeyError(request.counterpart_universe)
+        return simulation.apply_event(request.event_type, request.target_universe, request.counterpart_universe)
     except KeyError:
         raise HTTPException(404, "Unknown target_universe")
 
 
 @app.post("/api/intervene")
 async def api_intervene(request: InterventionRequest):
+    if simulation.get_state().get("mode") == "normal":
+        raise HTTPException(409, "Switch to Demo or Live mode before applying a response")
     if request.protocol not in PROTOCOLS:
         raise HTTPException(422, f"protocol must be one of {sorted(PROTOCOLS)}")
     try:
-        return simulation.ACTION_REGISTRY[request.protocol](request.target_universe)
+        return simulation.intervene(request.protocol, request.target_universe, request.counterpart_universe)
     except KeyError as exc:
         if str(exc).strip("'") == request.target_universe:
             raise HTTPException(404, "Unknown target_universe")
         raise HTTPException(422, "Unknown intervention")
 
 
-@app.post("/api/scan-rift")
-async def api_scan_rift(file: UploadFile | None = File(default=None), preset: str | None = Form(default=None)):
-    try:
-        image_bytes = await file.read() if file else None
-        result = cv_scanner.analyze_rift_frame(image_bytes, preset)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc))
-    except Exception as exc:
-        raise HTTPException(400, f"Could not analyze image: {exc}")
-    target = None
-    if result["glitch_score"] > 50:
-        target = simulation.inject_stability_penalty()
-        result["alert"] = "High sky-fracture score injected a stability penalty and chrono-audit alert."
-    result["target_universe"] = target
-    return result
-
-
-@app.post("/api/miss-minutes/ask")
-async def api_ask(request: AskRequest):
-    return await asyncio.to_thread(partial(miss_minutes.answer, request.question, simulation.get_state()))
